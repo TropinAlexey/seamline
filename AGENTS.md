@@ -20,8 +20,8 @@ Multi-tenant mini-CTRM (power/gas forwards) на .NET 10 — модульный 
 - **Фаза 7 (CTRM) завершена:** ADR-0032…0040, `docs/specs/00–03`, gap
   analysis. Шаги: 1 справочник товаров, 2 уголь-карго (ADR-0034 + 0037),
   3 формульная цена (ADR-0035 + 0038), 4 хранилище газа (ADR-0036 + 0040).
-  Ревью шага 4 исправлено (ADR-0041). 41 ADR.
-- Тесты: 351 .NET (161 unit + 78 arch + 112 integration) + web 29 unit
+  Ревью шага 4 исправлено (ADR-0041). 42 ADR (0042 — consumer outbox Trading).
+- Тесты: 361 .NET (161 unit + 85 arch + 115 integration) + web 29 unit
   (Vitest) + 15 E2E (Playwright против compose).
 - CI — 4 job-ы, все зелёные: `build-and-test`, `api-contract` (OpenAPI не
   устарел), `web` (lint/format/typecheck/unit/build, TS-клиент == OpenAPI),

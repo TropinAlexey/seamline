@@ -3,6 +3,8 @@
 **Status:** Accepted
 **Date:** 2026-07
 
+Amended in part by [ADR-0042](0042-consumer-outbox-for-trading-endpoints.md): the saga's and Trading consumers' messages go through the consumer outbox on Trading's endpoints; the bus outbox alone did not cover `ConsumeContext.Publish`. It also records the current retry intervals (`200…5000` ms).
+
 ## Context
 
 `Trading` publishes integration events (`TradeActivated`, `TradeRejected`,

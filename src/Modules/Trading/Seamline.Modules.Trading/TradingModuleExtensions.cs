@@ -69,7 +69,31 @@ public static class TradingModuleExtensions
         configurator.AddEntityFrameworkOutbox<TradingDbContext>(o =>
         {
             o.UsePostgres();
+            // The delivery service sleeps QueryDelay between empty polls. A
+            // commit wakes it only while it sleeps: one that lands during a
+            // poll is missed, and its messages wait out the whole delay
+            // (MassTransit's default, 10 s). 1 s bounds that wait (ADR-0042).
+            o.QueryDelay = TimeSpan.FromSeconds(1);
             o.UseBusOutbox();
+        });
+
+        // The bus outbox covers publishes from endpoints only. A consumer or
+        // the saga publishes through its ConsumeContext, which goes straight
+        // to the transport unless the receive endpoint has the consumer
+        // outbox (ADR-0042). Only Trading's own endpoints get it: every other
+        // module's consumers write to their own DbContext.
+        string[] tradingEndpoints =
+        [
+            DefaultEndpointNameFormatter.Instance.Consumer<TradeApprovalCompletedConsumer>(),
+            DefaultEndpointNameFormatter.Instance.Consumer<TradeApprovalCancelledConsumer>(),
+            DefaultEndpointNameFormatter.Instance.Saga<TradeApprovalState>()
+        ];
+        configurator.AddConfigureEndpointsCallback((context, name, endpoint) =>
+        {
+            if (!tradingEndpoints.Contains(name))
+                return;
+            endpoint.UseConsumeFilter(typeof(TenantFromMessageFilter<>), context);
+            endpoint.UseEntityFrameworkOutbox<TradingDbContext>(context);
         });
 
         configurator.AddConsumer<TradeApprovalCompletedConsumer>();

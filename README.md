@@ -36,7 +36,7 @@ purpose, four deploy targets (docker compose, local k8s via Helm, AWS ECS
 via Terraform, Azure Container Apps via Bicep).
 
 **Phases 1–7 complete** (Phase 6: web UI, Phase 7: CTRM processes).
-351 .NET tests plus web unit and E2E suites, 41 ADRs, one pipeline to both
+361 .NET tests plus web unit and E2E suites, 42 ADRs, one pipeline to both
 clouds.
 
 > Simplified for demonstration; not a compliant REMIT implementation.
@@ -301,9 +301,9 @@ graph TB
 ```
 
 - Solid arrows = MassTransit integration events (via RabbitMQ). Dotted = in-process query interfaces (DI).
-- Module boundaries enforced by [78 architecture tests](#testing-strategy) in CI, not by convention.
+- Module boundaries enforced by [85 architecture tests](#testing-strategy) in CI, not by convention.
 - Multi-tenant: shared schema + `tenant_id` global filter + PostgreSQL RLS, tenant claim in JWT.
-- Transactional outbox ([ADR-0004](docs/adr/0004-transactional-outbox.md)): events written in the same DB transaction as business data — no dual-write risk.
+- Transactional outbox ([ADR-0004](docs/adr/0004-transactional-outbox.md)): events written in the same DB transaction as business data — no dual-write risk. Endpoints use the bus outbox, Trading's consumers and the saga the consumer outbox ([ADR-0042](docs/adr/0042-consumer-outbox-for-trading-endpoints.md)), so an event never outlives a write that failed.
 - Credit-limit concurrency: `pg_advisory_xact_lock` per counterparty serializes concurrent trade submissions so two traders cannot silently double-breach a limit ([ADR-0027](docs/adr/0027-credit-reservation-concurrency.md)).
 - Hangfire schedules EOD jobs in both workers, each in its own schema (`hangfire_valuation`, `hangfire_reporting`) — see [ADR-0003](docs/adr/0003-hangfire-vs-masstransit-scheduling.md).
 - CI/CD: one GitHub Actions pipeline deploys to both clouds via OIDC — no stored credentials ([ADR-0024](docs/adr/0024-github-actions-federation.md)).
@@ -448,14 +448,14 @@ transition.
 
 ## Testing strategy
 
-351 .NET tests across three layers, plus the web client's own unit and
+361 .NET tests across three layers, plus the web client's own unit and
 end-to-end suites:
 
 | Layer | Count | What it covers |
 |---|---|---|
 | Unit (Trading, Risk, Settlement, Inventory, Identity, MarketData) | 161 | Domain logic: trade state machine, MtM calculation and the position cost basis (blending on either side, flipping through zero), credit reservation, saga transitions (including the approver carried through the saga), password hashing, curve import, cargo tolerance band edges, laycan, quality limits, formula pricing (pricing days, expected price, MtM and stress of the fixed share to the cent, negative premium, a sell trade, index-trade booking, amend and fixing rules), final invoices (fixed and formula price), the synthetic fixing series, storage WACOG (spec 02's worked example, emptying and refilling, 12 dp kept and 4 dp shown) and every rate, capacity and stock limit at its edge |
-| Architecture | 78 | Module boundaries, no cross-schema FKs, no cloud SDK in modules, decimal-only money, internal-by-default, MassTransit version pin, no MediatR, explicit rounding, EF Core defaults convention, saga placement |
-| Integration | 112 | Full HTTP pipeline per module: auth → endpoint → EF Core → Postgres (Testcontainers), MassTransit consumers, transactional outbox delivery, credit-limit concurrency, append-only grants, RLS tenant isolation; blotter/history/exposure/valuation/stress/audit read models, 409 for invalid transitions, role denial (403) per endpoint, per-IP login rate limiting (trusted proxy, unconfigured, two-hop with a forged entry), reservation release on delivery and move on amend, one EOD run id across valuation and stress, commodity master data (roles, duplicates, quality spec rules, unknown commodity on a trade, RLS), coal cargo (the spec's worked example to the cent, out-of-tolerance B/L, quality rejection, booking and nomination rules, audit, no REMIT for coal), formula pricing (spec 03's worked example from fixings through EOD valuation and stress to the final invoice, fixing before loading, a certificate and a fixing at the same moment, a sell trade, booking and submit rules, append-only fixings, roles, the daily synthetic fixing import), gas storage (spec 02's worked example to the withdrawal cost and the EOD unrealized P&L, limits as 409 with their reason, two injections at the same moment, a failed ledger insert leaves the balance, roles, tenant isolation and RLS on every storage table, no valuation without a curve point, no stale P&L after the storage empties) |
+| Architecture | 85 | Module boundaries, no cross-schema FKs, no cloud SDK in modules, decimal-only money, internal-by-default, MassTransit version pin, no MediatR, explicit rounding, EF Core defaults convention, saga placement, only Trading publishes (the one outbox) |
+| Integration | 115 | Full HTTP pipeline per module: auth → endpoint → EF Core → Postgres (Testcontainers), MassTransit consumers, transactional outbox delivery, credit-limit concurrency, append-only grants, RLS tenant isolation; blotter/history/exposure/valuation/stress/audit read models, 409 for invalid transitions, role denial (403) per endpoint, per-IP login rate limiting (trusted proxy, unconfigured, two-hop with a forged entry), reservation release on delivery and move on amend, one EOD run id across valuation and stress, commodity master data (roles, duplicates, quality spec rules, unknown commodity on a trade, RLS), coal cargo (the spec's worked example to the cent, out-of-tolerance B/L, quality rejection, booking and nomination rules, audit, no REMIT for coal), formula pricing (spec 03's worked example from fixings through EOD valuation and stress to the final invoice, fixing before loading, a certificate and a fixing at the same moment, a sell trade, booking and submit rules, append-only fixings, roles, the daily synthetic fixing import), gas storage (spec 02's worked example to the withdrawal cost and the EOD unrealized P&L, limits as 409 with their reason, two injections at the same moment, a failed ledger insert leaves the balance, roles, tenant isolation and RLS on every storage table, no valuation without a curve point, no stale P&L after the storage empties), consumer-side atomicity (a saga decision whose write fails publishes nothing) |
 | Web unit (Vitest) | 29 | JWT decoding, money/date formatting, the allowed-actions table (state × role), history diff, nav role gating |
 | Web E2E (Playwright) | 15 | Against the full compose stack: create/submit within limit, breach → MO approve via the saga, MO reject, amend with diff, deliver → BO invoice, tenant isolation, BO role gating, FO role gating, curve change → live MtM change, deep-link reload, commodity units, coal cargo end to end (nominate, load, certify, provisional and final invoices), no Deliver button on a cargo, index-priced coal (fixings published on the Market data page, k-of-N progress, back office fixes the final price), gas storage (spec 02's worked example: injections blend the WACOG, withdrawals keep it, cost of stock and each day's withdrawal cost, a rate breach refused) |
 
@@ -812,7 +812,7 @@ enforced by an architecture test that fails the build if any `AWSSDK.*` or
 | [0001](docs/adr/0001-modular-monolith.md) | Modular monolith instead of microservices |
 | [0002](docs/adr/0002-service-extraction-criteria.md) | Extracting a process without extracting a database |
 | [0003](docs/adr/0003-hangfire-vs-masstransit-scheduling.md) | Hangfire vs MassTransit `Schedule<>`: instance timeout vs recurring work |
-| [0004](docs/adr/0004-transactional-outbox.md) | Transactional outbox for published events |
+| [0004](docs/adr/0004-transactional-outbox.md) | Transactional outbox for published events (amended by 0042) |
 | [0005](docs/adr/0005-multi-tenancy.md) | Multi-tenancy: shared schema + `tenant_id`, not database-per-tenant |
 | [0006](docs/adr/0006-audit-trail-instead-of-event-sourcing.md) | Versioned append-only history instead of Event Sourcing |
 | [0007](docs/adr/0007-decimal-rounding.md) | `decimal` for money and volume, explicit rounding |
@@ -850,5 +850,6 @@ enforced by an architecture test that fails the build if any `AWSSDK.*` or
 | [0039](docs/adr/0039-integration-tests-wait-for-consumers.md) | Integration tests wait for the consumer they depend on, not for a clock; the test host starts after the bus |
 | [0040](docs/adr/0040-inventory-publishes-no-events.md) | Inventory publishes no events (its ledger is the audit record) and keeps WACOG at 12 dp (amends 0036) |
 | [0041](docs/adr/0041-eod-run-marker-per-tenant.md) | The latest EOD run is a per-tenant run marker, so a run that valued nothing is not hidden behind an older one (amends 0031) |
+| [0042](docs/adr/0042-consumer-outbox-for-trading-endpoints.md) | Trading's consumers and saga publish through the consumer outbox, so an event leaves only with its committed write (amends 0004) |
 
 </details>

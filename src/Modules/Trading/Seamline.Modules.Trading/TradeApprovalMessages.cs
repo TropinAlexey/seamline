@@ -12,7 +12,7 @@ internal sealed record TradeApprovalDenied(Guid TradeId, string Actor);
 
 internal sealed record ApprovalTimeoutExpired(Guid TradeId);
 
-internal sealed record TradeApprovalCompleted(Guid TradeId, Guid TenantId, bool Approved, string Actor, string Reason);
+internal sealed record TradeApprovalCompleted(Guid TradeId, Guid TenantId, bool Approved, string Actor, string Reason) : ITenantScopedMessage;
 
 // A trader cancels a trade while it's still waiting on risk approval.
 // Routed through the saga (not applied to Trade directly) because the saga
@@ -20,4 +20,4 @@ internal sealed record TradeApprovalCompleted(Guid TradeId, Guid TenantId, bool 
 // that no longer matters.
 internal sealed record TradeCancelRequested(Guid TradeId, string Actor);
 
-internal sealed record TradeApprovalCancelled(Guid TradeId, Guid TenantId, string Actor);
+internal sealed record TradeApprovalCancelled(Guid TradeId, Guid TenantId, string Actor) : ITenantScopedMessage;

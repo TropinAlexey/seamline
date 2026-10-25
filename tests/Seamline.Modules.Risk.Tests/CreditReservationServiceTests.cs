@@ -68,7 +68,8 @@ public class CreditReservationServiceTests
         var firstTradeId = Guid.NewGuid();
         await service.TryReserveAsync(
             Tenant.Value, CounterpartyId, firstTradeId, "POWER", "2026-08", 100m, 60m);
-        await service.ReleaseAsync(firstTradeId);
+        db.CreditReservations.Single(r => r.TradeId == firstTradeId).Release();
+        await db.SaveChangesAsync();
 
         var result = await service.TryReserveAsync(
             Tenant.Value, CounterpartyId, Guid.NewGuid(), "POWER", "2026-09", 100m, 80m);
@@ -142,51 +143,34 @@ public class CreditReservationServiceTests
     }
 
     [Fact]
-    public async Task FinalizeAsync_marks_the_reservation_for_the_trade_as_reserved()
+    public async Task Approval_confirms_a_provisional_reservation()
     {
         var db = CreateDbContext();
         var service = CreateService(db, creditLimit: 1_000m);
-        var tradeId = Guid.NewGuid();
         await service.TryReserveAsync(
-            Tenant.Value, CounterpartyId, tradeId, "POWER", "2026-08", 100m, 500m);
-
-        await service.FinalizeAsync(tradeId);
+            Tenant.Value, CounterpartyId, Guid.NewGuid(), "POWER", "2026-08", 100m, 500m);
 
         var reservation = Assert.Single(db.CreditReservations);
+        reservation.MarkReserved();
+
         Assert.Equal(CreditReservationStatus.Reserved, reservation.Status);
     }
 
+    // A redelivered TradeActivated arriving after delivery released the
+    // reservation must not put it back on the counterparty's limit (ADR-0043).
     [Fact]
-    public async Task ReleaseAsync_marks_the_reservation_for_the_trade_as_released()
+    public async Task Approval_does_not_revive_a_released_reservation()
     {
         var db = CreateDbContext();
         var service = CreateService(db, creditLimit: 1_000_000m);
-        var tradeId = Guid.NewGuid();
         await service.TryReserveAsync(
-            Tenant.Value, CounterpartyId, tradeId, "POWER", "2026-08", 100m, 45m);
-
-        await service.ReleaseAsync(tradeId);
+            Tenant.Value, CounterpartyId, Guid.NewGuid(), "POWER", "2026-08", 100m, 45m);
 
         var reservation = Assert.Single(db.CreditReservations);
+        reservation.Release();
+        reservation.MarkReserved();
+
         Assert.Equal(CreditReservationStatus.Released, reservation.Status);
-    }
-
-    [Fact]
-    public async Task FinalizeAsync_throws_when_no_reservation_exists_for_the_trade()
-    {
-        var db = CreateDbContext();
-        var service = CreateService(db, creditLimit: 1_000m);
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.FinalizeAsync(Guid.NewGuid()));
-    }
-
-    [Fact]
-    public async Task ReleaseAsync_throws_when_no_reservation_exists_for_the_trade()
-    {
-        var db = CreateDbContext();
-        var service = CreateService(db, creditLimit: 1_000m);
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ReleaseAsync(Guid.NewGuid()));
     }
 
     private static CreditReservationService CreateService(RiskDbContext db, decimal creditLimit) =>

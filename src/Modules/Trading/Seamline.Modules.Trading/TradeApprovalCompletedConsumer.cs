@@ -1,13 +1,13 @@
 using MassTransit;
 using Microsoft.EntityFrameworkCore;
-using Seamline.Modules.Risk.Contracts;
 
 namespace Seamline.Modules.Trading.Internal;
 
 // Plain consumer, not saga logic — the state machine orchestrates and stays
 // free of direct EF Core entity mutation; this is where the Trade entity
-// actually changes.
-internal sealed class TradeApprovalCompletedConsumer(TradingDbContext db, ICreditReservationService creditReservationService)
+// actually changes. The credit reservation follows the event it publishes,
+// in Risk (ADR-0043).
+internal sealed class TradeApprovalCompletedConsumer(TradingDbContext db)
     : IConsumer<TradeApprovalCompleted>
 {
     public async Task Consume(ConsumeContext<TradeApprovalCompleted> context)
@@ -26,14 +26,12 @@ internal sealed class TradeApprovalCompletedConsumer(TradingDbContext db, ICredi
         {
             var (history, activated) = trade.Activate(actor, reason);
             db.TradeHistory.Add(history);
-            await creditReservationService.FinalizeAsync(trade.Id, context.CancellationToken);
             await context.Publish(activated);
         }
         else
         {
             var (history, rejected) = trade.Reject(actor, reason);
             db.TradeHistory.Add(history);
-            await creditReservationService.ReleaseAsync(trade.Id, context.CancellationToken);
             await context.Publish(rejected);
         }
 

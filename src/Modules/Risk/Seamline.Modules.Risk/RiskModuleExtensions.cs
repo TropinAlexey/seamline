@@ -45,6 +45,8 @@ public static class RiskModuleExtensions
         configurator.AddConsumer<TradeAmendedConsumer>();
         configurator.AddConsumer<TradeDeliveredConsumer>();
         configurator.AddConsumer<TradePriceFixedConsumer>();
+        configurator.AddConsumer<TradeRejectedConsumer>();
+        configurator.AddConsumer<TradeCancelledConsumer>();
     }
 
     // Entry point Valuation.Worker calls (ADR-0002, ADR-0014) — the actual

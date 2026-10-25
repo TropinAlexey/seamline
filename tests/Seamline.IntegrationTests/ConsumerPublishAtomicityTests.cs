@@ -46,6 +46,9 @@ public class ConsumerPublishAtomicityTests(SeamlineApiFactory factory) : IClassF
         Assert.Equal("CreditPending", (await trader.GetFromJsonAsync<StateDto>($"/trades/{tradeId}"))!.State);
         Assert.False(factory.Bus.HasConsumed<Audit.TradeCancelledAuditConsumer, TradeCancelled>(m => m.TradeId == tradeId));
         Assert.Empty(await AuditActorsAsync(tenantId, tradeId, "TradeCancelled"));
+        // The reservation follows the event, not the attempt (ADR-0043): a
+        // trade still awaiting approval still counts against its limit.
+        Assert.Equal(50_000m, await ExposureAsync(trader, tradeId));
     }
 
     [Fact]
@@ -66,6 +69,12 @@ public class ConsumerPublishAtomicityTests(SeamlineApiFactory factory) : IClassF
         Assert.False(factory.Bus.HasConsumed<Risk.TradeActivatedConsumer, TradeActivated>(m => m.TradeId == tradeId));
         Assert.Empty(await trader.GetPositionsAsync<object>());
         Assert.Empty(await AuditActorsAsync(tenantId, tradeId, "TradeActivated"));
+    }
+
+    private static async Task<decimal> ExposureAsync(HttpClient trader, Guid tradeId)
+    {
+        var trade = (await trader.GetFromJsonAsync<CounterpartyRefDto>($"/trades/{tradeId}"))!;
+        return (await trader.GetFromJsonAsync<ExposureDto>($"/counterparties/{trade.CounterpartyId}/exposure"))!.CurrentExposure;
     }
 
     // Notional 50,000 against a 1,000 limit: the trade parks in CreditPending
@@ -148,4 +157,8 @@ public class ConsumerPublishAtomicityTests(SeamlineApiFactory factory) : IClassF
     private sealed record IdDto(Guid Id);
 
     private sealed record StateDto(string State);
+
+    private sealed record CounterpartyRefDto(Guid CounterpartyId);
+
+    private sealed record ExposureDto(decimal CurrentExposure);
 }

@@ -6,6 +6,8 @@ Accepted
 
 Amended in part by [ADR-0041](0041-eod-run-marker-per-tenant.md): the latest run is the tenant's newest run marker, not the newest row of each table.
 
+Extended by [ADR-0043](0043-reservation-follows-the-approval-decision.md): approval, rejection and cancellation move the reservation too, from Trading's events in Risk.
+
 ## Context
 
 The web UI (ADR-0030) shows positions with MtM, the latest EOD valuation

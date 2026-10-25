@@ -1,6 +1,5 @@
 using MassTransit;
 using Microsoft.EntityFrameworkCore;
-using Seamline.Modules.Risk.Contracts;
 using Seamline.Modules.Trading.Contracts;
 
 namespace Seamline.Modules.Trading.Internal;
@@ -8,7 +7,7 @@ namespace Seamline.Modules.Trading.Internal;
 // Mirrors TradeApprovalCompletedConsumer's reject branch: the actual Trade
 // mutation happens here, after the saga has stopped waiting, not
 // synchronously in the /cancel endpoint.
-internal sealed class TradeApprovalCancelledConsumer(TradingDbContext db, ICreditReservationService creditReservationService)
+internal sealed class TradeApprovalCancelledConsumer(TradingDbContext db)
     : IConsumer<TradeApprovalCancelled>
 {
     public async Task Consume(ConsumeContext<TradeApprovalCancelled> context)
@@ -23,7 +22,6 @@ internal sealed class TradeApprovalCancelledConsumer(TradingDbContext db, ICredi
         var actor = message.Actor ?? "trader";
         var history = trade.Cancel(actor, reason);
         db.TradeHistory.Add(history);
-        await creditReservationService.ReleaseAsync(trade.Id, context.CancellationToken);
         await context.Publish(new TradeCancelled(trade.Id, message.TenantId, actor, reason));
 
         await db.SaveChangesAsync(context.CancellationToken);

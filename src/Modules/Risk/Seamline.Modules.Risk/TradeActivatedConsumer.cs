@@ -12,6 +12,12 @@ internal sealed class TradeActivatedConsumer(RiskDbContext db, TenantContext ten
         var message = context.Message;
         tenantContext.SetTenant(new TenantId(message.TenantId));
 
+        // An approved breach confirms its provisional reservation in the same
+        // SaveChanges as the position (ADR-0043). Within the limit it is
+        // Reserved already.
+        var reservation = await db.CreditReservations.FirstOrDefaultAsync(r => r.TradeId == message.TradeId, context.CancellationToken);
+        reservation?.MarkReserved();
+
         var signedVolume = message.Direction == TradeDirection.Buy ? message.Volume : -message.Volume;
 
         // Index-priced: valued per trade, never blended into the position's

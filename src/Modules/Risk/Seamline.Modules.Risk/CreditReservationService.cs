@@ -67,20 +67,6 @@ internal sealed class CreditReservationService(
         }
     }
 
-    public async Task FinalizeAsync(Guid tradeId, CancellationToken cancellationToken = default)
-    {
-        var reservation = await RequireReservationAsync(tradeId, cancellationToken);
-        reservation.MarkReserved();
-        await db.SaveChangesAsync(cancellationToken);
-    }
-
-    public async Task ReleaseAsync(Guid tradeId, CancellationToken cancellationToken = default)
-    {
-        var reservation = await RequireReservationAsync(tradeId, cancellationToken);
-        reservation.Release();
-        await db.SaveChangesAsync(cancellationToken);
-    }
-
     // ponytail: Guid.GetHashCode() is stable within a .NET version but not across major versions.
     // Fine for transient advisory locks; if stability matters, use first 4 bytes of the GUID instead.
     private async Task AcquireCounterpartyLockAsync(Guid tenantId, Guid counterpartyId, CancellationToken cancellationToken)
@@ -88,11 +74,5 @@ internal sealed class CreditReservationService(
         var lockKey = ((long)tenantId.GetHashCode() << 32) | (uint)counterpartyId.GetHashCode();
         await db.Database.ExecuteSqlRawAsync(
             "SELECT pg_advisory_xact_lock({0})", new object[] { lockKey }, cancellationToken);
-    }
-
-    private async Task<CreditReservation> RequireReservationAsync(Guid tradeId, CancellationToken cancellationToken)
-    {
-        return await db.CreditReservations.FirstOrDefaultAsync(r => r.TradeId == tradeId, cancellationToken)
-            ?? throw new InvalidOperationException($"No credit reservation found for trade {tradeId}.");
     }
 }

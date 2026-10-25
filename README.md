@@ -36,7 +36,7 @@ purpose, four deploy targets (docker compose, local k8s via Helm, AWS ECS
 via Terraform, Azure Container Apps via Bicep).
 
 **Phases 1–7 complete** (Phase 6: web UI, Phase 7: CTRM processes).
-361 .NET tests plus web unit and E2E suites, 42 ADRs, one pipeline to both
+362 .NET tests plus web unit and E2E suites, 43 ADRs, one pipeline to both
 clouds.
 
 > Simplified for demonstration; not a compliant REMIT implementation.
@@ -448,14 +448,14 @@ transition.
 
 ## Testing strategy
 
-361 .NET tests across three layers, plus the web client's own unit and
+362 .NET tests across three layers, plus the web client's own unit and
 end-to-end suites:
 
 | Layer | Count | What it covers |
 |---|---|---|
-| Unit (Trading, Risk, Settlement, Inventory, Identity, MarketData) | 161 | Domain logic: trade state machine, MtM calculation and the position cost basis (blending on either side, flipping through zero), credit reservation, saga transitions (including the approver carried through the saga), password hashing, curve import, cargo tolerance band edges, laycan, quality limits, formula pricing (pricing days, expected price, MtM and stress of the fixed share to the cent, negative premium, a sell trade, index-trade booking, amend and fixing rules), final invoices (fixed and formula price), the synthetic fixing series, storage WACOG (spec 02's worked example, emptying and refilling, 12 dp kept and 4 dp shown) and every rate, capacity and stock limit at its edge |
+| Unit (Trading, Risk, Settlement, Inventory, Identity, MarketData) | 159 | Domain logic: trade state machine, MtM calculation and the position cost basis (blending on either side, flipping through zero), credit reservation, saga transitions (including the approver carried through the saga), password hashing, curve import, cargo tolerance band edges, laycan, quality limits, formula pricing (pricing days, expected price, MtM and stress of the fixed share to the cent, negative premium, a sell trade, index-trade booking, amend and fixing rules), final invoices (fixed and formula price), the synthetic fixing series, storage WACOG (spec 02's worked example, emptying and refilling, 12 dp kept and 4 dp shown) and every rate, capacity and stock limit at its edge |
 | Architecture | 85 | Module boundaries, no cross-schema FKs, no cloud SDK in modules, decimal-only money, internal-by-default, MassTransit version pin, no MediatR, explicit rounding, EF Core defaults convention, saga placement, only Trading publishes (the one outbox) |
-| Integration | 115 | Full HTTP pipeline per module: auth → endpoint → EF Core → Postgres (Testcontainers), MassTransit consumers, transactional outbox delivery, credit-limit concurrency, append-only grants, RLS tenant isolation; blotter/history/exposure/valuation/stress/audit read models, 409 for invalid transitions, role denial (403) per endpoint, per-IP login rate limiting (trusted proxy, unconfigured, two-hop with a forged entry), reservation release on delivery and move on amend, one EOD run id across valuation and stress, commodity master data (roles, duplicates, quality spec rules, unknown commodity on a trade, RLS), coal cargo (the spec's worked example to the cent, out-of-tolerance B/L, quality rejection, booking and nomination rules, audit, no REMIT for coal), formula pricing (spec 03's worked example from fixings through EOD valuation and stress to the final invoice, fixing before loading, a certificate and a fixing at the same moment, a sell trade, booking and submit rules, append-only fixings, roles, the daily synthetic fixing import), gas storage (spec 02's worked example to the withdrawal cost and the EOD unrealized P&L, limits as 409 with their reason, two injections at the same moment, a failed ledger insert leaves the balance, roles, tenant isolation and RLS on every storage table, no valuation without a curve point, no stale P&L after the storage empties), consumer-side atomicity (a saga decision whose write fails publishes nothing) |
+| Integration | 118 | Full HTTP pipeline per module: auth → endpoint → EF Core → Postgres (Testcontainers), MassTransit consumers, transactional outbox delivery, credit-limit concurrency, append-only grants, RLS tenant isolation; blotter/history/exposure/valuation/stress/audit read models, 409 for invalid transitions, role denial (403) per endpoint, per-IP login rate limiting (trusted proxy, unconfigured, two-hop with a forged entry), reservation release on delivery, reject and cancel, move on amend, one EOD run id across valuation and stress, commodity master data (roles, duplicates, quality spec rules, unknown commodity on a trade, RLS), coal cargo (the spec's worked example to the cent, out-of-tolerance B/L, quality rejection, booking and nomination rules, audit, no REMIT for coal), formula pricing (spec 03's worked example from fixings through EOD valuation and stress to the final invoice, fixing before loading, a certificate and a fixing at the same moment, a sell trade, booking and submit rules, append-only fixings, roles, the daily synthetic fixing import), gas storage (spec 02's worked example to the withdrawal cost and the EOD unrealized P&L, limits as 409 with their reason, two injections at the same moment, a failed ledger insert leaves the balance, roles, tenant isolation and RLS on every storage table, no valuation without a curve point, no stale P&L after the storage empties), consumer-side atomicity (a saga decision whose write fails publishes nothing) |
 | Web unit (Vitest) | 29 | JWT decoding, money/date formatting, the allowed-actions table (state × role), history diff, nav role gating |
 | Web E2E (Playwright) | 15 | Against the full compose stack: create/submit within limit, breach → MO approve via the saga, MO reject, amend with diff, deliver → BO invoice, tenant isolation, BO role gating, FO role gating, curve change → live MtM change, deep-link reload, commodity units, coal cargo end to end (nominate, load, certify, provisional and final invoices), no Deliver button on a cargo, index-priced coal (fixings published on the Market data page, k-of-N progress, back office fixes the final price), gas storage (spec 02's worked example: injections blend the WACOG, withdrawals keep it, cost of stock and each day's withdrawal cost, a rate breach refused) |
 
@@ -839,7 +839,7 @@ enforced by an architecture test that fails the build if any `AWSSDK.*` or
 | [0028](docs/adr/0028-testing-strategy.md) | Testing strategy: what each layer proves and what it deliberately skips |
 | [0029](docs/adr/0029-init-process-pid1.md) | tini as PID 1: unhandled exceptions terminate the container instead of hanging |
 | [0030](docs/adr/0030-web-ui.md) | Thin web UI: React, same-origin `/api` proxy, OpenAPI as the committed contract |
-| [0031](docs/adr/0031-risk-read-models-for-the-ui.md) | Risk & audit read models: EOD run id, one exposure calculation, reservations that follow the trade (amended by 0041) |
+| [0031](docs/adr/0031-risk-read-models-for-the-ui.md) | Risk & audit read models: EOD run id, one exposure calculation, reservations that follow the trade (amended by 0041, extended by 0043) |
 | [0032](docs/adr/0032-ctrm-scope.md) | Scope: from an ETRM core to a CTRM — what is missing, in which order it is built *(implemented)* |
 | [0033](docs/adr/0033-commodity-master-data.md) | Commodity master data and units of measure |
 | [0034](docs/adr/0034-coal-cargo-logistics.md) | Coal cargo: actualization within a tolerance, quality-adjusted provisional and final invoices (amended by 0037) |
@@ -851,5 +851,6 @@ enforced by an architecture test that fails the build if any `AWSSDK.*` or
 | [0040](docs/adr/0040-inventory-publishes-no-events.md) | Inventory publishes no events (its ledger is the audit record) and keeps WACOG at 12 dp (amends 0036) |
 | [0041](docs/adr/0041-eod-run-marker-per-tenant.md) | The latest EOD run is a per-tenant run marker, so a run that valued nothing is not hidden behind an older one (amends 0031) |
 | [0042](docs/adr/0042-consumer-outbox-for-trading-endpoints.md) | Trading's consumers and saga publish through the consumer outbox, so an event leaves only with its committed write (amends 0004) |
+| [0043](docs/adr/0043-reservation-follows-the-approval-decision.md) | The credit reservation follows the approval decision through events in Risk; only the credit check stays synchronous (extends 0031) |
 
 </details>

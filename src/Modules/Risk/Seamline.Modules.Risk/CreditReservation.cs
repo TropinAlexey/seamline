@@ -51,7 +51,13 @@ internal sealed class CreditReservation : TenantOwnedEntity<Guid>
         };
     }
 
-    public void MarkReserved() => Status = CreditReservationStatus.Reserved;
+    // Approval confirms a provisional reservation. A redelivered activation
+    // must not revive one that delivery has since released (ADR-0043).
+    public void MarkReserved()
+    {
+        if (Status == CreditReservationStatus.Provisional)
+            Status = CreditReservationStatus.Reserved;
+    }
 
     public void Release() => Status = CreditReservationStatus.Released;
 

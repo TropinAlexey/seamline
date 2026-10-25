@@ -53,6 +53,42 @@ public sealed class RiskViewsTests(SeamlineApiFactory factory) : IClassFixture<S
         Assert.Equal(10_000m, (await GetExposureAsync(trader, counterparty.Id)).CurrentExposure);
     }
 
+    // A breach holds a provisional reservation, counted against the limit
+    // while risk decides. Risk applies the decision from Trading's event in
+    // its own transaction (ADR-0043).
+    [Fact]
+    public async Task Approving_a_breach_keeps_its_exposure()
+    {
+        var (trader, risk, counterpartyId, tradeId) = await BookBreachAsync();
+
+        (await risk.PostAsync($"/trades/{tradeId}/approve", content: null)).EnsureSuccessStatusCode();
+
+        await factory.Bus.Consumed<TradeActivatedConsumer, TradeActivated>(m => m.TradeId == tradeId);
+        Assert.Equal(5_000m, (await GetExposureAsync(trader, counterpartyId)).CurrentExposure);
+    }
+
+    [Fact]
+    public async Task Rejecting_a_breach_releases_its_exposure()
+    {
+        var (trader, risk, counterpartyId, tradeId) = await BookBreachAsync();
+
+        (await risk.PostAsync($"/trades/{tradeId}/reject", content: null)).EnsureSuccessStatusCode();
+
+        await factory.Bus.Consumed<TradeRejectedConsumer, TradeRejected>(m => m.TradeId == tradeId);
+        Assert.Equal(0m, (await GetExposureAsync(trader, counterpartyId)).CurrentExposure);
+    }
+
+    [Fact]
+    public async Task Cancelling_a_breach_releases_its_exposure()
+    {
+        var (trader, _, counterpartyId, tradeId) = await BookBreachAsync();
+
+        (await trader.PostAsync($"/trades/{tradeId}/cancel", content: null)).EnsureSuccessStatusCode();
+
+        await factory.Bus.Consumed<TradeCancelledConsumer, TradeCancelled>(m => m.TradeId == tradeId);
+        Assert.Equal(0m, (await GetExposureAsync(trader, counterpartyId)).CurrentExposure);
+    }
+
     [Fact]
     public async Task Exposure_is_for_front_and_middle_office_only()
     {
@@ -160,6 +196,20 @@ public sealed class RiskViewsTests(SeamlineApiFactory factory) : IClassFixture<S
         Assert.Equal(HttpStatusCode.Forbidden, (await trader.GetAsync("/audit-events")).StatusCode);
         var otherTenant = await AuthTestHelper.CreateAuthenticatedClientAsync(factory, Guid.NewGuid(), IdentityRoles.MiddleOffice);
         Assert.Equal(0, (await otherTenant.GetFromJsonAsync<AuditPageDto>($"/audit-events?entityId={delivered.Id}"))!.Total);
+    }
+
+    // 5,000 notional against a 1,000 limit: CreditPending, provisional
+    // reservation already counted.
+    private async Task<(HttpClient Trader, HttpClient Risk, Guid CounterpartyId, Guid TradeId)> BookBreachAsync()
+    {
+        var tenantId = Guid.NewGuid();
+        var trader = await AuthTestHelper.CreateAuthenticatedClientAsync(factory, tenantId, IdentityRoles.FrontOffice);
+        var risk = await AuthTestHelper.CreateAuthenticatedClientAsync(factory, tenantId, IdentityRoles.MiddleOffice);
+        var counterparty = await CreateCounterpartyAsync(trader, 1_000m);
+        var trade = await CreateTradeAsync(trader, "POWER", NoCurvePeriod, 100m, 50m, counterparty.Id);
+        (await trader.PostAsync($"/trades/{trade.Id}/submit", content: null)).EnsureSuccessStatusCode();
+        Assert.Equal(5_000m, (await GetExposureAsync(trader, counterparty.Id)).CurrentExposure);
+        return (trader, risk, counterparty.Id, trade.Id);
     }
 
     private static async Task<ExposureDto> GetExposureAsync(HttpClient client, Guid counterpartyId)

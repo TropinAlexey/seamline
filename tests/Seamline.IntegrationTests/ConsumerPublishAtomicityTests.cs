@@ -13,26 +13,34 @@ namespace Seamline.IntegrationTests;
 // event leaves only with the write it describes. Before it, a consumer's
 // context.Publish went straight to the transport: when the commit after it
 // failed, Audit recorded a cancellation the trade never had.
-public class ConsumerPublishAtomicityTests(SeamlineApiFactory factory) : IClassFixture<SeamlineApiFactory>
+//
+// One class per test: a failing consumer is waited out through the whole
+// retry schedule (8.7 s), and xUnit runs the tests of one class in sequence.
+public sealed class SagaCancelDeliveryTests(SeamlineApiFactory factory)
+    : ConsumerPublishAtomicityTests(factory), IClassFixture<SeamlineApiFactory>
 {
     [Fact]
     public async Task Cancelling_through_the_saga_delivers_TradeCancelled_with_the_traders_login()
     {
         var tenantId = Guid.NewGuid();
-        var (trader, login) = await AuthTestHelper.CreateAuthenticatedClientWithLoginAsync(factory, tenantId, IdentityRoles.FrontOffice);
+        var (trader, login) = await AuthTestHelper.CreateAuthenticatedClientWithLoginAsync(Factory, tenantId, IdentityRoles.FrontOffice);
         var tradeId = await BookCreditPendingTradeAsync(trader);
 
         (await trader.PostAsync($"/trades/{tradeId}/cancel", content: null)).EnsureSuccessStatusCode();
 
-        await factory.Bus.Consumed<Audit.TradeCancelledAuditConsumer, TradeCancelled>(m => m.TradeId == tradeId);
+        await Factory.Bus.Consumed<Audit.TradeCancelledAuditConsumer, TradeCancelled>(m => m.TradeId == tradeId);
         Assert.Equal([login], await AuditActorsAsync(tenantId, tradeId, "TradeCancelled"));
     }
+}
 
+public sealed class FailedSagaCancelTests(SeamlineApiFactory factory)
+    : ConsumerPublishAtomicityTests(factory), IClassFixture<SeamlineApiFactory>
+{
     [Fact]
     public async Task A_saga_cancel_whose_write_fails_publishes_no_TradeCancelled()
     {
         var tenantId = Guid.NewGuid();
-        var trader = await AuthTestHelper.CreateAuthenticatedClientAsync(factory, tenantId, IdentityRoles.FrontOffice);
+        var trader = await AuthTestHelper.CreateAuthenticatedClientAsync(Factory, tenantId, IdentityRoles.FrontOffice);
         var tradeId = await BookCreditPendingTradeAsync(trader);
 
         await WithFailingHistoryInsertAsync(tradeId, async () =>
@@ -40,38 +48,47 @@ public class ConsumerPublishAtomicityTests(SeamlineApiFactory factory) : IClassF
             (await trader.PostAsync($"/trades/{tradeId}/cancel", content: null)).EnsureSuccessStatusCode();
             // After the last retry the outbox has dropped what the consumer
             // published; nothing can arrive later.
-            await factory.Bus.Faulted<TradeApprovalCancelledConsumer, TradeApprovalCancelled>(m => m.TradeId == tradeId);
+            await Factory.Bus.Faulted<TradeApprovalCancelledConsumer, TradeApprovalCancelled>(m => m.TradeId == tradeId);
         });
 
         Assert.Equal("CreditPending", (await trader.GetFromJsonAsync<StateDto>($"/trades/{tradeId}"))!.State);
-        Assert.False(factory.Bus.HasConsumed<Audit.TradeCancelledAuditConsumer, TradeCancelled>(m => m.TradeId == tradeId));
+        Assert.False(Factory.Bus.HasConsumed<Audit.TradeCancelledAuditConsumer, TradeCancelled>(m => m.TradeId == tradeId));
         Assert.Empty(await AuditActorsAsync(tenantId, tradeId, "TradeCancelled"));
         // The reservation follows the event, not the attempt (ADR-0043): a
         // trade still awaiting approval still counts against its limit.
         Assert.Equal(50_000m, await ExposureAsync(trader, tradeId));
     }
+}
 
+public sealed class FailedApprovalTests(SeamlineApiFactory factory)
+    : ConsumerPublishAtomicityTests(factory), IClassFixture<SeamlineApiFactory>
+{
     [Fact]
     public async Task An_approval_whose_write_fails_publishes_no_TradeActivated()
     {
         var tenantId = Guid.NewGuid();
-        var trader = await AuthTestHelper.CreateAuthenticatedClientAsync(factory, tenantId, IdentityRoles.FrontOffice);
-        var risk = await AuthTestHelper.CreateAuthenticatedClientAsync(factory, tenantId, IdentityRoles.MiddleOffice);
+        var trader = await AuthTestHelper.CreateAuthenticatedClientAsync(Factory, tenantId, IdentityRoles.FrontOffice);
+        var risk = await AuthTestHelper.CreateAuthenticatedClientAsync(Factory, tenantId, IdentityRoles.MiddleOffice);
         var tradeId = await BookCreditPendingTradeAsync(trader);
 
         await WithFailingHistoryInsertAsync(tradeId, async () =>
         {
             (await risk.PostAsync($"/trades/{tradeId}/approve", content: null)).EnsureSuccessStatusCode();
-            await factory.Bus.Faulted<TradeApprovalCompletedConsumer, TradeApprovalCompleted>(m => m.TradeId == tradeId);
+            await Factory.Bus.Faulted<TradeApprovalCompletedConsumer, TradeApprovalCompleted>(m => m.TradeId == tradeId);
         });
 
         Assert.Equal("CreditPending", (await trader.GetFromJsonAsync<StateDto>($"/trades/{tradeId}"))!.State);
-        Assert.False(factory.Bus.HasConsumed<Risk.TradeActivatedConsumer, TradeActivated>(m => m.TradeId == tradeId));
+        Assert.False(Factory.Bus.HasConsumed<Risk.TradeActivatedConsumer, TradeActivated>(m => m.TradeId == tradeId));
         Assert.Empty(await trader.GetPositionsAsync<object>());
         Assert.Empty(await AuditActorsAsync(tenantId, tradeId, "TradeActivated"));
     }
+}
 
-    private static async Task<decimal> ExposureAsync(HttpClient trader, Guid tradeId)
+public abstract class ConsumerPublishAtomicityTests(SeamlineApiFactory factory)
+{
+    protected SeamlineApiFactory Factory { get; } = factory;
+
+    protected static async Task<decimal> ExposureAsync(HttpClient trader, Guid tradeId)
     {
         var trade = (await trader.GetFromJsonAsync<CounterpartyRefDto>($"/trades/{tradeId}"))!;
         return (await trader.GetFromJsonAsync<ExposureDto>($"/counterparties/{trade.CounterpartyId}/exposure"))!.CurrentExposure;
@@ -79,7 +96,7 @@ public class ConsumerPublishAtomicityTests(SeamlineApiFactory factory) : IClassF
 
     // Notional 50,000 against a 1,000 limit: the trade parks in CreditPending
     // with a live saga.
-    private static async Task<Guid> BookCreditPendingTradeAsync(HttpClient trader)
+    protected static async Task<Guid> BookCreditPendingTradeAsync(HttpClient trader)
     {
         var counterparty = await trader.PostAsJsonAsync("/counterparties/", new { name = "Small Cap Co", creditLimit = 1_000m });
         counterparty.EnsureSuccessStatusCode();
@@ -105,7 +122,7 @@ public class ConsumerPublishAtomicityTests(SeamlineApiFactory factory) : IClassF
     // Any further history row for this trade fails, so the consumer that
     // applies the saga's decision fails on every retry. Keyed on the trade
     // id, so no other test is affected.
-    private async Task WithFailingHistoryInsertAsync(Guid tradeId, Func<Task> act)
+    protected async Task WithFailingHistoryInsertAsync(Guid tradeId, Func<Task> act)
     {
         var name = $"fail_{tradeId:N}";
         await ExecuteAsOwnerAsync($"""
@@ -127,9 +144,9 @@ public class ConsumerPublishAtomicityTests(SeamlineApiFactory factory) : IClassF
         }
     }
 
-    private async Task<List<string>> AuditActorsAsync(Guid tenantId, Guid tradeId, string action)
+    protected async Task<List<string>> AuditActorsAsync(Guid tenantId, Guid tradeId, string action)
     {
-        await using var connection = new NpgsqlConnection(factory.ConnectionString);
+        await using var connection = new NpgsqlConnection(Factory.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText =
@@ -147,7 +164,7 @@ public class ConsumerPublishAtomicityTests(SeamlineApiFactory factory) : IClassF
 
     private async Task ExecuteAsOwnerAsync(string sql)
     {
-        await using var connection = new NpgsqlConnection(factory.ConnectionString);
+        await using var connection = new NpgsqlConnection(Factory.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
@@ -156,7 +173,7 @@ public class ConsumerPublishAtomicityTests(SeamlineApiFactory factory) : IClassF
 
     private sealed record IdDto(Guid Id);
 
-    private sealed record StateDto(string State);
+    protected sealed record StateDto(string State);
 
     private sealed record CounterpartyRefDto(Guid CounterpartyId);
 
